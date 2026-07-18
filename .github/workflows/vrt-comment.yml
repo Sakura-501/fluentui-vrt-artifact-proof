@@ -1,0 +1,69 @@
+name: VRT | Comment on PR
+
+on:
+  workflow_run:
+    workflows:
+      - VRT PR
+    types:
+      - completed
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+jobs:
+  run_vr_diff:
+    runs-on: ubuntu-latest
+    if: ${{ github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: vrscreenshot
+          path: ./screenshots
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create trusted-job local file after artifact download
+        run: |
+          printf 'TRUSTED_WORKFLOW_LOCAL_FILE_%s\n' "${{ github.event.workflow_run.id }}" > /tmp/proof-target-created-after-download.txt
+          mkdir -p "$HOME/.azure"
+          printf '{"proof":"AZURE_CLI_CACHE_CREATED_AFTER_DOWNLOAD_%s"}\n' "${{ github.event.workflow_run.id }}" > "$HOME/.azure/msal_token_cache.json"
+
+      - name: Inspect downloaded artifact
+        run: |
+          find screenshots -maxdepth 3 -printf 'RAW %M %p -> %l\n' || true
+          node -e "const fs=require('fs'); for (const p of ['screenshots/link-created-after-download.png','screenshots/link-azure-cache.png']) { try { console.log(p, 'isSymlink=', fs.lstatSync(p).isSymbolicLink(), 'target=', fs.readlinkSync(p)); } catch (e) { console.log(p, e.message); } }"
+
+      - name: Reproduce vr-approval-cli globby/copyFile behavior
+        run: |
+          npm init -y >/dev/null
+          npm install globby@11.1.0 >/dev/null
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const globby = require('globby');
+          (async () => {
+            const folder = path.resolve('screenshots');
+            const flattened = path.resolve('flat');
+            fs.mkdirSync(flattened, { recursive: true });
+            const files = await globby('**/*.*', {
+              cwd: folder,
+              onlyFiles: true,
+              expandDirectories: false,
+            });
+            console.log('globby-files=' + JSON.stringify(files));
+            for (const file of files) {
+              const src = path.join(folder, file);
+              const dst = path.join(flattened, file.replace(/\/+/g, '_'));
+              fs.copyFileSync(src, dst);
+              const content = fs.readFileSync(dst, 'utf8');
+              console.log('copied', file, 'content=' + content.trim());
+            }
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          NODE

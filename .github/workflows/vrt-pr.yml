@@ -1,0 +1,41 @@
+name: VRT PR
+
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  generate_vrt_screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Prepare VR screenshots for upload
+        run: node .github/scripts/prepare-vr-screenshots-for-upload.js
+
+      - name: Show produced artifact tree
+        run: |
+          find -L screenshots -maxdepth 2 -type f -printf 'FOLLOWED %p -> %l\n' || true
+          find screenshots -maxdepth 2 -printf 'RAW %M %p -> %l\n' || true
+
+      - name: Upload VR screenshots
+        uses: actions/upload-artifact@v6
+        with:
+          name: vrscreenshot
+          retention-days: 1
+          path: screenshots
+
+      - name: Save PR number
+        run: echo "${{ github.event.number }}" > pr.txt
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: pr-number
+          retention-days: 1
+          if-no-files-found: error
+          path: pr.txt
